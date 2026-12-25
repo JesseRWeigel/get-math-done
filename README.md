@@ -97,6 +97,23 @@ We're looking for contributors with:
 
 See the [Issues](../../issues) for specific tasks that need help.
 
+### Run the tests
+
+From the repository root, run `npm test` for the Node installer tests.
+The Python MCP smoke tests exercise all six registered servers over standard
+input/output, without accessing an existing project or calling an AI model.
+Run them in a fresh virtual environment with Python 3.11 or later:
+
+```bash
+python -m venv .venv
+# Activate .venv for your platform.
+python -m pip install .
+python -m unittest discover -s tests -p 'test_*.py'
+```
+
+The MCP servers presently use the SDK's 1.x low-level server API.
+
+
 ## License
 
 MIT
