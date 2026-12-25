@@ -115,16 +115,42 @@ function installPackage(python) {
   return false;
 }
 
-// ── Claude Code Registration ──────────────────────────────────────────
+// ── Claude Code Configuration ─────────────────────────────────────────
 
-function registerWithClaudeCode(env, scope) {
+function readConfig(file, nestedKey) {
+  if (!fs.existsSync(file)) return {};
+  try {
+    const value = JSON.parse(fs.readFileSync(file, "utf-8"));
+    const object = v => v !== null && typeof v === "object" && !Array.isArray(v);
+    if (!object(value) || (Object.hasOwn(value, nestedKey) && !object(value[nestedKey]))) {
+      throw new Error("expected a JSON object");
+    }
+    return value;
+  } catch (error) {
+    throw new Error(`Cannot read ${file}: ${error.message}. Existing configuration was not changed.`);
+  }
+}
+
+function configPaths(scope) {
   const configDir = scope === "global"
     ? path.join(os.homedir(), ".claude")
     : path.join(process.cwd(), ".claude");
-
   const mcpConfigPath = scope === "global"
     ? path.join(os.homedir(), ".claude.json")
     : path.join(process.cwd(), ".mcp.json");
+  return { configDir, mcpConfigPath, settingsPath: path.join(configDir, "settings.json") };
+}
+
+function readConfigs(scope) {
+  const paths = configPaths(scope);
+  return { ...paths, mcpConfig: readConfig(paths.mcpConfigPath, "mcpServers"),
+    settings: readConfig(paths.settingsPath, "statusLine") };
+}
+
+// ── Claude Code Registration ──────────────────────────────────────────
+
+function registerWithClaudeCode(env, scope) {
+  const { configDir, mcpConfigPath, settingsPath, mcpConfig, settings } = readConfigs(scope);
 
   // Ensure config directories
   fs.mkdirSync(configDir, { recursive: true });
@@ -132,12 +158,6 @@ function registerWithClaudeCode(env, scope) {
   fs.mkdirSync(path.join(configDir, "agents"), { recursive: true });
 
   // ── Register MCP servers ──
-  let mcpConfig = {};
-  if (fs.existsSync(mcpConfigPath)) {
-    try {
-      mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, "utf-8"));
-    } catch {}
-  }
   if (!mcpConfig.mcpServers) mcpConfig.mcpServers = {};
 
   const servers = {
@@ -207,11 +227,6 @@ function registerWithClaudeCode(env, scope) {
   }
 
   // ── Configure statusline in settings.json ──
-  const settingsPath = path.join(configDir, "settings.json");
-  let settings = {};
-  if (fs.existsSync(settingsPath)) {
-    try { settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8")); } catch {}
-  }
   const statuslineScript = path.join(hooksDir, "statusline.py");
   if (fs.existsSync(statuslineScript)) {
     settings.statusLine = settings.statusLine || {};
@@ -370,6 +385,9 @@ async function main() {
     scope = "local";
   }
 
+  // Fail before installation if existing user configuration cannot be preserved.
+  readConfigs(scope);
+
   // Find Python
   const basePython = findPython();
   if (!basePython) {
@@ -384,7 +402,10 @@ async function main() {
   console.log(`Managed environment: ${env.venvDir}`);
 
   // Install Python package
-  installPackage(env.python);
+  if (!installPackage(env.python)) {
+    process.exitCode = 1;
+    return;
+  }
 
   // Register with Claude Code
   registerWithClaudeCode(env, scope);
