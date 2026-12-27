@@ -114,8 +114,10 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
 
     elif name == "advance_plan":
         phase_id = arguments["phase_id"]
-        engine.advance_phase(phase_id)
-        state = engine.load()
+        try:
+            state = engine.advance_phase(phase_id)
+        except ValueError as exc:
+            return [TextContent(type="text", text=json.dumps({"error": str(exc)}))]
         return [TextContent(type="text", text=json.dumps({
             "advanced_from": phase_id,
             "current_phase": state.current_phase,

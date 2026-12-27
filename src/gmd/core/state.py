@@ -160,24 +160,28 @@ class StateEngine:
         """Atomic dual-write: state.json + STATE.md."""
         self._acquire_lock()
         try:
-            self._write_intent()
-
-            state.updated_at = datetime.now(timezone.utc).isoformat()
-
-            # Write state.json (authoritative)
-            self.layout.gmd_dir.mkdir(parents=True, exist_ok=True)
-            json_data = state.model_dump(mode="json")
-            self.layout.state_json.write_text(
-                json.dumps(json_data, indent=2, default=str)
-            )
-
-            # Write STATE.md (human-readable)
-            md_content = self._render_state_md(state)
-            self.layout.state_md.write_text(md_content)
-
-            self._clear_intent()
+            self._save_locked(state)
         finally:
             self._release_lock()
+
+    def _save_locked(self, state: ProjectState) -> None:
+        """Write both state files with the caller holding the state lock."""
+        self._write_intent()
+
+        state.updated_at = datetime.now(timezone.utc).isoformat()
+
+        # Write state.json (authoritative)
+        self.layout.gmd_dir.mkdir(parents=True, exist_ok=True)
+        json_data = state.model_dump(mode="json")
+        self.layout.state_json.write_text(
+            json.dumps(json_data, indent=2, default=str)
+        )
+
+        # Write STATE.md (human-readable)
+        md_content = self._render_state_md(state)
+        self.layout.state_md.write_text(md_content)
+
+        self._clear_intent()
 
     def _render_state_md(self, state: ProjectState) -> str:
         """Render human-readable STATE.md from state object."""
@@ -322,26 +326,33 @@ class StateEngine:
         )
         self.save(state)
 
-    def advance_phase(self, phase_id: str) -> None:
-        """Mark current phase complete and set next."""
-        state = self.load()
-        if phase_id in state.phases:
-            state.phases[phase_id].status = "completed"
-            state.phases[phase_id].completed_at = (
-                datetime.now(timezone.utc).isoformat()
-            )
+    def advance_phase(self, phase_id: str) -> ProjectState:
+        """Complete only the active current phase and advance atomically."""
+        self._acquire_lock()
+        try:
+            state = self.load()
+            phase = state.phases.get(phase_id)
+            if phase is None:
+                raise ValueError(f"Unknown phase '{phase_id}'")
+            if state.current_phase != phase_id or phase.status != "active":
+                raise ValueError(f"Phase '{phase_id}' is not the active current phase")
 
-        # Find next pending phase
-        for pid, phase in state.phases.items():
-            if phase.status == "pending":
-                state.current_phase = pid
-                phase.status = "active"
-                phase.started_at = datetime.now(timezone.utc).isoformat()
-                break
-        else:
-            state.current_phase = ""
+            phase.status = "completed"
+            phase.completed_at = datetime.now(timezone.utc).isoformat()
 
-        self.save(state)
+            for pid, next_phase in state.phases.items():
+                if next_phase.status == "pending":
+                    state.current_phase = pid
+                    next_phase.status = "active"
+                    next_phase.started_at = datetime.now(timezone.utc).isoformat()
+                    break
+            else:
+                state.current_phase = ""
+
+            self._save_locked(state)
+            return state
+        finally:
+            self._release_lock()
 
     def set_result(self, key: str, value: Any) -> None:
         """Store an intermediate result for cross-phase access."""
