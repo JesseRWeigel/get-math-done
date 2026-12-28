@@ -111,6 +111,11 @@ python -m pip install .
 python -m unittest discover -s tests -p 'test_*.py'
 ```
 
+After installation, `gmd --help` lists the local command and `gmd --version`
+reports the package version. Use `gmd init ./research --name "My proof"` to
+initialize local configuration and state for a new project. It does not invoke
+any models and refuses to replace an existing `.gmd` directory.
+
 The MCP servers presently use the SDK's 1.x low-level server API.
 
 
