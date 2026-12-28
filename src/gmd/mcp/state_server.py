@@ -125,6 +125,13 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
         }))]
 
     elif name == "run_health_check":
+        # A health check must not silently create a project. In particular,
+        # sync() on missing state writes an empty project and prevents gmd init.
+        if not engine.layout.state_json.is_file():
+            return [TextContent(type="text", text=json.dumps({
+                "status": "unhealthy",
+                "error": "Project state.json is missing. Initialize a new project with gmd init or restore existing state.",
+            }))]
         recovered = engine.recover_if_needed()
         state = engine.sync()
         result = {
