@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 import importlib.metadata
 import sys
+import subprocess
+import sysconfig
 import tempfile
 import unittest
 
@@ -24,6 +26,61 @@ class McpInstallationTests(unittest.IsolatedAsyncioTestCase):
             "The installer registers six MCP servers, but the package does not "
             "declare the MCP SDK as a runtime dependency.",
         )
+
+    def test_installed_cli_initializes_project_without_overwriting_state(self):
+        from gmd import __version__
+        from gmd.core.constants import ProjectLayout
+        from gmd.core.config import GMDConfig
+        from gmd.core.state import StateEngine
+
+        scripts = Path(sysconfig.get_path("scripts"))
+        cli = scripts / ("gmd.exe" if sys.platform == "win32" else "gmd")
+        with tempfile.TemporaryDirectory(prefix="gmd-cli-test-") as project:
+            root = Path(project)
+            layout = ProjectLayout(root=root / "research")
+
+            def run(*args):
+                return subprocess.run([str(cli), *args], cwd=root,
+                                      capture_output=True, text=True, timeout=15)
+
+            help_result = run("--help")
+            self.assertEqual(help_result.returncode, 0, help_result.stderr)
+            self.assertIn("init", help_result.stdout)
+            version = run("--version")
+            self.assertEqual(version.returncode, 0, version.stderr)
+            self.assertEqual(version.stdout.strip(), __version__)
+            self.assertFalse(layout.gmd_dir.exists())
+            layout.root.mkdir()
+            unrelated = layout.root / "notes.txt"
+            unrelated.write_text("keep me")
+            initialized = run("init", str(layout.root), "--name", "Synthetic proof")
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            self.assertEqual(StateEngine(layout).load().project_name, "Synthetic proof")
+            self.assertEqual(GMDConfig.load(layout), GMDConfig())
+            files = (layout.state_json, layout.state_md, layout.config_json)
+            original = [file.read_bytes() for file in files]
+            refused = run("init", str(layout.root), "--name", "Replacement")
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("already exists", refused.stderr)
+            self.assertEqual([file.read_bytes() for file in files], original)
+            self.assertEqual(unrelated.read_text(), "keep me")
+            incapable_root = root / "not-a-directory"
+            incapable_root.write_text("preserve")
+            failed = run("init", str(incapable_root))
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertNotIn("Initialized local project", failed.stdout)
+            self.assertEqual(incapable_root.read_text(), "preserve")
+            if sys.platform != "win32":
+                alias_root = root / "alias"
+                alias_root.mkdir()
+                alias = alias_root / ".gmd"
+                absent_target = root / "missing-target"
+                alias.symlink_to(absent_target, target_is_directory=True)
+                refused_alias = run("init", str(alias_root))
+                self.assertNotEqual(refused_alias.returncode, 0)
+                self.assertIn("already exists", refused_alias.stderr)
+                self.assertTrue(alias.is_symlink())
+                self.assertFalse(absent_target.exists())
 
     async def test_advance_plan_rejects_unknown_inactive_and_replayed_phase(self):
         from gmd.core.constants import ProjectLayout
