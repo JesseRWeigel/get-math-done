@@ -38,7 +38,7 @@ async def list_tools() -> list[Tool]:
     return [
         Tool(
             name="convention_set",
-            description="Lock a convention field to a specific value.",
+            description="Lock a new convention field to a specific value. Matching retries preserve the original lock; conflicting values are rejected.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -117,12 +117,15 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
                 "error": f"Unknown convention field: {field}",
                 "valid_fields": CONVENTION_FIELDS,
             }))]
-        engine.set_convention(
-            field=field,
-            value=arguments["value"],
-            locked_by=arguments["locked_by"],
-            rationale=arguments.get("rationale", ""),
-        )
+        try:
+            engine.set_convention(
+                field=field,
+                value=arguments["value"],
+                locked_by=arguments["locked_by"],
+                rationale=arguments.get("rationale", ""),
+            )
+        except ValueError as exc:
+            return [TextContent(type="text", text=json.dumps({"error": str(exc)}))]
         return [TextContent(type="text", text=json.dumps({"status": "locked", "field": field, "value": arguments["value"]}))]
 
     elif name == "convention_get":

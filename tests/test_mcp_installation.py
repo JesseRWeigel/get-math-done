@@ -133,6 +133,90 @@ class McpInstallationTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await advance("2"))["current_phase"], "3")
                         self.assertEqual((await advance("3"))["current_phase"], "")
 
+    async def test_convention_lock_refuses_conflicting_value_and_preserves_provenance(self):
+        from gmd.core.constants import ProjectLayout
+        from gmd.core.state import StateEngine, ProjectState
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        with tempfile.TemporaryDirectory(prefix="gmd-convention-test-") as project:
+            layout = ProjectLayout(root=Path(project))
+            engine = StateEngine(layout)
+            engine.save(ProjectState(project_name="Synthetic proof"))
+            parameters = StdioServerParameters(
+                command=sys.executable, args=["-m", "gmd.mcp.conventions_server"],
+                cwd=project,
+            )
+            async with asyncio.timeout(15):
+                async with stdio_client(parameters) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+
+                        async def lock(value, phase):
+                            response = await session.call_tool(
+                                "convention_set", {
+                                    "field": "set_notation", "value": value,
+                                    "locked_by": phase, "rationale": phase,
+                                }
+                            )
+                            return json.loads(response.content[0].text)
+
+                        def snapshot():
+                            return (layout.state_json.read_bytes(), layout.state_md.read_bytes())
+
+                        self.assertEqual((await lock("includes zero", "phase-1"))["status"], "locked")
+                        original = snapshot()
+                        with self.subTest("conflicting"):
+                            self.assertIn("error", await lock("excludes zero", "phase-2"))
+                            self.assertEqual(snapshot(), original)
+                        with self.subTest("idempotent"):
+                            self.assertEqual((await lock("includes zero", "phase-3"))["status"], "locked")
+                            self.assertEqual(snapshot(), original)
+                            self.assertEqual(engine.load().conventions["set_notation"].locked_by, "phase-1")
+
+    async def test_concurrent_convention_locks_keep_one_winner(self):
+        from gmd.core.constants import ProjectLayout
+        from gmd.core.state import ProjectState, StateEngine
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        with tempfile.TemporaryDirectory(prefix="gmd-concurrent-lock-") as project:
+            layout = ProjectLayout(root=Path(project))
+            engine = StateEngine(layout)
+            engine.save(ProjectState(project_name="Synthetic proof"))
+            parameters = StdioServerParameters(
+                command=sys.executable, args=["-m", "gmd.mcp.conventions_server"],
+                cwd=project,
+            )
+            async with asyncio.timeout(15):
+                async with stdio_client(parameters) as (read_a, write_a):
+                    async with ClientSession(read_a, write_a) as session_a:
+                        await session_a.initialize()
+                        async with stdio_client(parameters) as (read_b, write_b):
+                            async with ClientSession(read_b, write_b) as session_b:
+                                await session_b.initialize()
+
+                                async def lock(session, value, phase):
+                                    response = await session.call_tool(
+                                        "convention_set", {
+                                            "field": "proof_style", "value": value,
+                                            "locked_by": phase,
+                                        }
+                                    )
+                                    return json.loads(response.content[0].text)
+
+                                first, second = await asyncio.gather(
+                                    lock(session_a, "direct", "phase-a"),
+                                    lock(session_b, "induction", "phase-b"),
+                                )
+                                winners = [r for r in (first, second) if r.get("status") == "locked"]
+                                losers = [r for r in (first, second) if "error" in r]
+                                self.assertEqual(len(winners), 1)
+                                self.assertEqual(len(losers), 1)
+                                stored = engine.load().conventions["proof_style"]
+                                self.assertEqual(stored.value, winners[0]["value"])
+                                self.assertEqual(stored.locked_by, "phase-a" if stored.value == "direct" else "phase-b")
+
     async def test_health_check_does_not_create_missing_state(self):
         from gmd.core.constants import ProjectLayout
         from gmd.core.state import ProjectState, StateEngine
