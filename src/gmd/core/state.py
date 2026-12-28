@@ -289,16 +289,28 @@ class StateEngine:
         locked_by: str,
         rationale: str = "",
     ) -> None:
-        """Lock a convention field."""
-        state = self.load()
-        state.conventions[field] = ConventionLock(
-            field=field,
-            value=value,
-            locked_by=locked_by,
-            locked_at=datetime.now(timezone.utc).isoformat(),
-            rationale=rationale,
-        )
-        self.save(state)
+        """Lock a new convention; matching retries do not rewrite provenance."""
+        self._acquire_lock()
+        try:
+            state = self.load()
+            existing = state.conventions.get(field)
+            if existing is not None:
+                if existing.value != value:
+                    raise ValueError(
+                        f"Convention '{field}' is already locked to {existing.value!r}"
+                    )
+                return
+
+            state.conventions[field] = ConventionLock(
+                field=field,
+                value=value,
+                locked_by=locked_by,
+                locked_at=datetime.now(timezone.utc).isoformat(),
+                rationale=rationale,
+            )
+            self._save_locked(state)
+        finally:
+            self._release_lock()
 
     def get_convention(self, field: str) -> str | None:
         """Get a locked convention value."""
