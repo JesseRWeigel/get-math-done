@@ -133,6 +133,42 @@ class McpInstallationTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await advance("2"))["current_phase"], "3")
                         self.assertEqual((await advance("3"))["current_phase"], "")
 
+    async def test_health_check_does_not_create_missing_state(self):
+        from gmd.core.constants import ProjectLayout
+        from gmd.core.state import ProjectState, StateEngine
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        with tempfile.TemporaryDirectory(prefix="gmd-health-test-") as project:
+            layout = ProjectLayout(root=Path(project))
+            parameters = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "gmd.mcp.state_server"],
+                cwd=project,
+            )
+            async with asyncio.timeout(15):
+                async with stdio_client(parameters) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+
+                        async def check():
+                            response = await session.call_tool("run_health_check", {})
+                            return json.loads(response.content[0].text)
+
+                        self.assertEqual((await check())["status"], "unhealthy")
+                        self.assertFalse(layout.gmd_dir.exists())
+                        layout.gmd_dir.mkdir()
+                        layout.state_md.write_text("Existing research")
+                        self.assertEqual((await check())["status"], "unhealthy")
+                        self.assertEqual(layout.state_md.read_text(), "Existing research")
+                        self.assertFalse(layout.state_json.exists())
+                        StateEngine(layout).save(ProjectState(project_name="Synthetic"))
+                        layout.state_md.write_text("Stale state")
+                        result = await check()
+                        self.assertEqual(result["status"], "healthy")
+                        self.assertEqual(result["project_name"], "Synthetic")
+                        self.assertIn("Synthetic", layout.state_md.read_text())
+
     async def test_registered_servers_initialize_and_list_tools(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
