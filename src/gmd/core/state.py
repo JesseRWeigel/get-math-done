@@ -9,6 +9,9 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import os
+import stat
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +20,35 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from .constants import ProjectLayout, get_layout
+
+
+def _sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Publish a complete file, never a partially written replacement."""
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".tmp", delete=False,
+        ) as handle:
+            temp_path = Path(handle.name)
+            handle.write(content)
+            handle.flush()
+            if path.exists():
+                os.fchmod(handle.fileno(), stat.S_IMODE(path.stat().st_mode))
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+        _sync_directory(path.parent)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
 
 
 class PhaseState(BaseModel):
@@ -115,11 +147,11 @@ class StateEngine:
     def _write_intent(self) -> None:
         """Write intent marker for crash recovery."""
         intent_path = self.layout.state_write_intent
-        intent_path.write_text(
-            json.dumps(
+        _atomic_write_text(
+            intent_path, json.dumps(
                 {
                     "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "pid": __import__("os").getpid(),
+                    "pid": os.getpid(),
                 }
             )
         )
@@ -129,6 +161,7 @@ class StateEngine:
         intent_path = self.layout.state_write_intent
         if intent_path.exists():
             intent_path.unlink()
+            _sync_directory(intent_path.parent)
 
     def load(self) -> ProjectState:
         """Load state from state.json (authoritative source)."""
@@ -173,13 +206,13 @@ class StateEngine:
         # Write state.json (authoritative)
         self.layout.gmd_dir.mkdir(parents=True, exist_ok=True)
         json_data = state.model_dump(mode="json")
-        self.layout.state_json.write_text(
-            json.dumps(json_data, indent=2, default=str)
+        _atomic_write_text(
+            self.layout.state_json, json.dumps(json_data, indent=2, default=str)
         )
 
         # Write STATE.md (human-readable)
         md_content = self._render_state_md(state)
-        self.layout.state_md.write_text(md_content)
+        _atomic_write_text(self.layout.state_md, md_content)
 
         self._clear_intent()
 
@@ -258,27 +291,34 @@ class StateEngine:
         if not intent_path.exists():
             return False
 
-        # Intent marker exists — previous write may have been interrupted
-        json_path = self.layout.state_json
-        md_path = self.layout.state_md
+        self._acquire_lock()
+        try:
+            if not intent_path.exists():
+                return False
 
-        if json_path.exists():
-            # state.json exists — re-render STATE.md from it
-            state = self.load()
-            md_content = self._render_state_md(state)
-            md_path.write_text(md_content)
+            # A writer may have finished while recovery waited for its lock.
+            # Never publish Markdown from an older snapshot or clear a live intent.
+            if self.layout.state_json.exists():
+                state = self.load()
+                _atomic_write_text(self.layout.state_md, self._render_state_md(state))
+                self._clear_intent()
+                return True
+
+            # Initialization did not publish authoritative JSON yet.
             self._clear_intent()
-            return True
-
-        # Neither exists or only MD exists — clear intent, start fresh
-        self._clear_intent()
-        return False
+            return False
+        finally:
+            self._release_lock()
 
     def sync(self) -> ProjectState:
         """Reconcile state.json and STATE.md — json is authoritative."""
-        state = self.load()
-        self.save(state)
-        return state
+        self._acquire_lock()
+        try:
+            state = self.load()
+            self._save_locked(state)
+            return state
+        finally:
+            self._release_lock()
 
     # ── Convenience Methods ────────────────────────────────────────────
 
@@ -326,17 +366,21 @@ class StateEngine:
         agent: str = "",
     ) -> None:
         """Record a decision."""
-        state = self.load()
-        state.decisions.append(
-            DecisionLogEntry(
-                timestamp=datetime.now(timezone.utc).isoformat(),
-                phase=phase,
-                decision=decision,
-                rationale=rationale,
-                agent=agent,
+        self._acquire_lock()
+        try:
+            state = self.load()
+            state.decisions.append(
+                DecisionLogEntry(
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    phase=phase,
+                    decision=decision,
+                    rationale=rationale,
+                    agent=agent,
+                )
             )
-        )
-        self.save(state)
+            self._save_locked(state)
+        finally:
+            self._release_lock()
 
     def advance_phase(self, phase_id: str) -> ProjectState:
         """Complete only the active current phase and advance atomically."""
@@ -368,9 +412,13 @@ class StateEngine:
 
     def set_result(self, key: str, value: Any) -> None:
         """Store an intermediate result for cross-phase access."""
-        state = self.load()
-        state.results[key] = value
-        self.save(state)
+        self._acquire_lock()
+        try:
+            state = self.load()
+            state.results[key] = value
+            self._save_locked(state)
+        finally:
+            self._release_lock()
 
     def get_result(self, key: str) -> Any | None:
         """Retrieve an intermediate result."""
