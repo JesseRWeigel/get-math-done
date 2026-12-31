@@ -394,16 +394,19 @@ class StateEngine:
                 raise ValueError(f"Phase '{phase_id}' is not the active current phase")
 
             phase.status = "completed"
+            phase.current_plan = None
             phase.completed_at = datetime.now(timezone.utc).isoformat()
 
             for pid, next_phase in state.phases.items():
                 if next_phase.status == "pending":
                     state.current_phase = pid
+                    state.current_plan = next_phase.current_plan or ""
                     next_phase.status = "active"
                     next_phase.started_at = datetime.now(timezone.utc).isoformat()
                     break
             else:
                 state.current_phase = ""
+                state.current_plan = ""
 
             self._save_locked(state)
             return state
