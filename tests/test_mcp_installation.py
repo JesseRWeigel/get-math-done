@@ -92,10 +92,10 @@ class McpInstallationTests(unittest.IsolatedAsyncioTestCase):
             layout = ProjectLayout(root=Path(project))
             engine = StateEngine(layout)
             engine.save(ProjectState(
-                current_phase="1",
+                current_phase="1", current_plan="01-02",
                 phases={
-                    "1": PhaseState(id="1", title="Conjecture", status="active"),
-                    "2": PhaseState(id="2", title="Proof"),
+                    "1": PhaseState(id="1", title="Conjecture", status="active", current_plan="01-02"),
+                    "2": PhaseState(id="2", title="Proof", current_plan="02-01"),
                     "3": PhaseState(id="3", title="Review"),
                 },
             ))
@@ -127,11 +127,25 @@ class McpInstallationTests(unittest.IsolatedAsyncioTestCase):
                         result = await advance("1")
                         self.assertEqual(result["status"], "ok")
                         self.assertEqual(result["current_phase"], "2")
+                        async def assert_position(phase_id, plan_id):
+                            response = await session.call_tool("get_current_position", {})
+                            self.assertFalse(response.isError, response.content)
+                            position = json.loads(response.content[0].text)
+                            self.assertEqual((phase_id, plan_id),
+                                             (position["current_phase"], position["current_plan"]))
+                            self.assertIn(f"**Plan**: {plan_id or '(none)'}",
+                                          layout.state_md.read_text())
+
+                        await assert_position("2", "02-01")
+                        self.assertIsNone(engine.load().phases["1"].current_plan)
                         after = snapshot()
                         self.assertIn("error", await advance("1"))
                         self.assertEqual(snapshot(), after)
                         self.assertEqual((await advance("2"))["current_phase"], "3")
+                        await assert_position("3", "")
+                        self.assertIsNone(engine.load().phases["2"].current_plan)
                         self.assertEqual((await advance("3"))["current_phase"], "")
+                        await assert_position("", "")
 
     async def test_convention_lock_refuses_conflicting_value_and_preserves_provenance(self):
         from gmd.core.constants import ProjectLayout
