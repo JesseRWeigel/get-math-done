@@ -117,15 +117,6 @@ def check_logical_validity(evidence: dict[str, Any]) -> CheckResult:
     proof_steps = evidence.get("proof_steps", [])
     gaps = evidence.get("logical_gaps", [])
 
-    if not proof_steps:
-        return CheckResult(
-            check_id="logical_validity",
-            name="Logical Validity",
-            status="SKIP",
-            severity=Severity.CRITICAL,
-            message="No proof steps provided for verification.",
-        )
-
     if gaps:
         return CheckResult(
             check_id="logical_validity",
@@ -137,6 +128,15 @@ def check_logical_validity(evidence: dict[str, Any]) -> CheckResult:
             suggestions=[
                 f"Address gap: {g}" for g in gaps[:5]
             ],
+        )
+
+    if not proof_steps:
+        return CheckResult(
+            check_id="logical_validity",
+            name="Logical Validity",
+            status="SKIP",
+            severity=Severity.CRITICAL,
+            message="No proof steps provided for verification.",
         )
 
     return CheckResult(
@@ -236,6 +236,17 @@ def check_counterexamples(evidence: dict[str, Any]) -> CheckResult:
     counterexample_search = evidence.get("counterexample_search_conducted", False)
     counterexamples_found = evidence.get("counterexamples_found", [])
 
+    if counterexamples_found:
+        return CheckResult(
+            check_id="counterexample_search",
+            name="Counterexample Search",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message=f"Found {len(counterexamples_found)} counterexample(s)!",
+            evidence={"counterexamples": counterexamples_found},
+            suggestions=["Review proof — counterexamples indicate an error."],
+        )
+
     if not counterexample_search:
         return CheckResult(
             check_id="counterexample_search",
@@ -247,17 +258,6 @@ def check_counterexamples(evidence: dict[str, Any]) -> CheckResult:
                 "Attempt to construct counterexamples to main claims.",
                 "Test with random/adversarial inputs where applicable.",
             ],
-        )
-
-    if counterexamples_found:
-        return CheckResult(
-            check_id="counterexample_search",
-            name="Counterexample Search",
-            status="FAIL",
-            severity=Severity.CRITICAL,
-            message=f"Found {len(counterexamples_found)} counterexample(s)!",
-            evidence={"counterexamples": counterexamples_found},
-            suggestions=["Review proof — counterexamples indicate an error."],
         )
 
     return CheckResult(
@@ -274,16 +274,6 @@ def check_known_identities(evidence: dict[str, Any]) -> CheckResult:
     identities_checked = evidence.get("known_identities_checked", [])
     identity_mismatches = evidence.get("identity_mismatches", [])
 
-    if not identities_checked:
-        return CheckResult(
-            check_id="known_identity_matching",
-            name="Known Identity Matching",
-            status="WARN",
-            severity=Severity.MAJOR,
-            message="No known identities checked against.",
-            suggestions=["Compare results with established theorems in the area."],
-        )
-
     if identity_mismatches:
         return CheckResult(
             check_id="known_identity_matching",
@@ -292,6 +282,16 @@ def check_known_identities(evidence: dict[str, Any]) -> CheckResult:
             severity=Severity.CRITICAL,
             message=f"Results disagree with {len(identity_mismatches)} known identity/theorem(s).",
             evidence={"mismatches": identity_mismatches},
+        )
+
+    if not identities_checked:
+        return CheckResult(
+            check_id="known_identity_matching",
+            name="Known Identity Matching",
+            status="WARN",
+            severity=Severity.MAJOR,
+            message="No known identities checked against.",
+            suggestions=["Compare results with established theorems in the area."],
         )
 
     return CheckResult(
