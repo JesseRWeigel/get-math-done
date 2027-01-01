@@ -387,6 +387,31 @@ def check_assumptions(evidence: dict[str, Any]) -> CheckResult:
             evidence={"circular": circular_deps},
         )
 
+    # The registry uses lists, not strings or maps whose membership tests
+    # could falsely match a hypothesis by substring or key.
+    if not all(isinstance(items, list) for items in (
+        assumptions_stated, assumptions_used, circular_deps
+    )):
+        return CheckResult(
+            check_id="assumption_tracking",
+            name="Assumption Tracking",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed assumption evidence: assumption and dependency fields must be lists.",
+        )
+
+    unstated = [a for a in assumptions_used if a not in assumptions_stated]
+    if unstated:
+        return CheckResult(
+            check_id="assumption_tracking",
+            name="Assumption Tracking",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message=f"{len(unstated)} used assumption(s) not stated in proof.",
+            evidence={"unstated": unstated},
+            suggestions=["Explicitly justify or state every hypothesis used."],
+        )
+
     unused = [a for a in assumptions_stated if a not in assumptions_used]
     if unused:
         return CheckResult(
