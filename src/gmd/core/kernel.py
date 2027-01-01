@@ -154,6 +154,17 @@ def check_base_case(evidence: dict[str, Any]) -> CheckResult:
     base_cases = evidence.get("base_cases", [])
     base_cases_verified = evidence.get("base_cases_verified", [])
 
+    # JSON strings and mappings support membership tests too; accepting them
+    # can certify a base case by substring or key name rather than evidence.
+    if type(uses_induction) is not bool or not isinstance(base_cases, list) or not isinstance(base_cases_verified, list):
+        return CheckResult(
+            check_id="base_case_verification",
+            name="Base Case Verification",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed induction evidence: uses_induction must be a boolean and base case fields must be lists.",
+        )
+
     if not uses_induction:
         return CheckResult(
             check_id="base_case_verification",
@@ -425,6 +436,16 @@ def check_completeness(evidence: dict[str, Any]) -> CheckResult:
     """Check all cases handled, no missing branches."""
     missing_cases = evidence.get("missing_cases", [])
     total_cases = evidence.get("total_cases", 0)
+
+    # bool is a subclass of int, so require an actual nonnegative count.
+    if type(total_cases) is not int or total_cases < 0 or not isinstance(missing_cases, list):
+        return CheckResult(
+            check_id="completeness",
+            name="Completeness",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed case evidence: total_cases must be a nonnegative integer and missing_cases must be a list.",
+        )
 
     if missing_cases:
         return CheckResult(
