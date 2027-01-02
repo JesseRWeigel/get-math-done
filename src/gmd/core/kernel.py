@@ -117,6 +117,15 @@ def check_logical_validity(evidence: dict[str, Any]) -> CheckResult:
     proof_steps = evidence.get("proof_steps", [])
     gaps = evidence.get("logical_gaps", [])
 
+    if not isinstance(proof_steps, list) or not isinstance(gaps, list):
+        return CheckResult(
+            check_id="logical_validity",
+            name="Logical Validity",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed verification evidence: proof_steps and logical_gaps must be lists.",
+        )
+
     if gaps:
         return CheckResult(
             check_id="logical_validity",
@@ -209,6 +218,15 @@ def check_special_cases(evidence: dict[str, Any]) -> CheckResult:
     special_cases = evidence.get("special_cases", [])
     special_cases_checked = evidence.get("special_cases_checked", [])
 
+    if not isinstance(special_cases, list) or not isinstance(special_cases_checked, list):
+        return CheckResult(
+            check_id="special_case_testing",
+            name="Special Case Testing",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed verification evidence: special case fields must be lists.",
+        )
+
     if not special_cases:
         return CheckResult(
             check_id="special_case_testing",
@@ -246,6 +264,15 @@ def check_counterexamples(evidence: dict[str, Any]) -> CheckResult:
     """Check systematic counterexample search was conducted."""
     counterexample_search = evidence.get("counterexample_search_conducted", False)
     counterexamples_found = evidence.get("counterexamples_found", [])
+
+    if type(counterexample_search) is not bool or not isinstance(counterexamples_found, list):
+        return CheckResult(
+            check_id="counterexample_search",
+            name="Counterexample Search",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed verification evidence: counterexample_search_conducted must be a boolean and counterexamples_found must be a list.",
+        )
 
     if counterexamples_found:
         return CheckResult(
@@ -285,6 +312,15 @@ def check_known_identities(evidence: dict[str, Any]) -> CheckResult:
     identities_checked = evidence.get("known_identities_checked", [])
     identity_mismatches = evidence.get("identity_mismatches", [])
 
+    if not isinstance(identities_checked, list) or not isinstance(identity_mismatches, list):
+        return CheckResult(
+            check_id="known_identity_matching",
+            name="Known Identity Matching",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed verification evidence: identity fields must be lists.",
+        )
+
     if identity_mismatches:
         return CheckResult(
             check_id="known_identity_matching",
@@ -318,6 +354,15 @@ def check_type_consistency(evidence: dict[str, Any]) -> CheckResult:
     """Check objects have correct mathematical types throughout."""
     type_errors = evidence.get("type_errors", [])
 
+    if not isinstance(type_errors, list):
+        return CheckResult(
+            check_id="type_consistency",
+            name="Type Consistency",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed verification evidence: type_errors must be a list.",
+        )
+
     if type_errors:
         return CheckResult(
             check_id="type_consistency",
@@ -341,6 +386,15 @@ def check_convergence(evidence: dict[str, Any]) -> CheckResult:
     """Check series, limits, and integrals are properly justified."""
     convergence_claims = evidence.get("convergence_claims", [])
     convergence_justified = evidence.get("convergence_justified", [])
+
+    if not isinstance(convergence_claims, list) or not isinstance(convergence_justified, list):
+        return CheckResult(
+            check_id="convergence_verification",
+            name="Convergence Verification",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed verification evidence: convergence fields must be lists.",
+        )
 
     if not convergence_claims:
         return CheckResult(
@@ -437,6 +491,15 @@ def check_notation_consistency(evidence: dict[str, Any]) -> CheckResult:
     """Check convention locks respected throughout."""
     notation_violations = evidence.get("notation_violations", [])
     conventions_checked = evidence.get("conventions_checked", 0)
+
+    if type(conventions_checked) is not int or conventions_checked < 0 or not isinstance(notation_violations, list):
+        return CheckResult(
+            check_id="notation_consistency",
+            name="Notation Consistency",
+            status="FAIL",
+            severity=Severity.CRITICAL,
+            message="Malformed verification evidence: conventions_checked must be a nonnegative integer and notation_violations must be a list.",
+        )
 
     if notation_violations:
         return CheckResult(
