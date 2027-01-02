@@ -628,9 +628,15 @@ class VerificationKernel:
             for r in results.values()
         )
 
+        # Logical validity is not optional, unlike checks for induction or
+        # convergence when the proof does not use those methods. An empty
+        # registry cannot certify a proof merely by recording no failures.
+        logical_result = results.get("logical_validity")
+        lacks_proof_evidence = logical_result is not None and logical_result.status == "SKIP"
+
         if has_critical_fail:
             overall = "FAIL"
-        elif has_major_fail:
+        elif has_major_fail or lacks_proof_evidence:
             overall = "PARTIAL"
         else:
             overall = "PASS"
