@@ -34,7 +34,7 @@ Spawn gmd-verifier with:
 ### Step 4: Process Verdict
 Parse the VERIFICATION-REPORT.md:
 - If PASS: record in state, proceed
-- If PARTIAL: create targeted gap-closure for MAJOR failures
+- If PARTIAL: create targeted gap-closure for MAJOR failures or missing proof steps
 - If FAIL: create gap-closure for CRITICAL failures, block downstream
 
 ### Step 5: Route Failures
